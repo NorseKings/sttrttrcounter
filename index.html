@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>语料库词汇复杂度分析工具 (TTR & STTR)</title>
+    
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; max-width: 900px; margin: 0 auto; padding: 20px; background-color: #f5f7f9; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+        .config-panel { background: #eef2f7; padding: 15px; border-radius: 8px; margin-bottom: 20px; display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+        .upload-area { border: 2px dashed #3498db; padding: 30px; text-align: center; cursor: pointer; margin-bottom: 20px; transition: 0.3s; }
+        .upload-area:hover { background: #ebf5fb; }
+        #output { margin-top: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; background: white; }
+        th, td { border: 1px solid #ddd; padding: 12px; text-align: left; }
+        th { background-color: #3498db; color: white; }
+        tr:nth-child(even) { background-color: #f9f9f9; }
+        .status { font-weight: bold; color: #e67e22; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Lexical Diversity Analyzer</h1>
+    <p>说明：请上传已分词（空格隔开）的 .txt 文件。工具将自动计算形符数(Tokens)、类符数(Types)、TTR 及标准类符形符比(STTR)。</p>
+
+    <div class="config-panel">
+        <div>
+            <label><strong>STTR 基准词数 (Window Size):</strong></label>
+            <select id="window_size">
+                <option value="100">100</option>
+                <option value="500">500</option>
+                <option value="1000" selected>1000 (默认)</option>
+            </select>
+        </div>
+        <div>
+            <label><strong>排除标点:</strong></label>
+            <input type="checkbox" id="exclude_punc" checked>
+        </div>
+    </div>
+
+    <div class="upload-area" id="drop_zone">
+        <p>点击或拖拽多个 .txt 文件至此开始分析</p>
+        <input type="file" id="file_input" multiple accept=".txt" style="display:none">
+        <button onclick="document.getElementById('file_input').click()">选择文件</button>
+    </div>
+
+    <div id="status_msg" class="status">等待上传...</div>
+
+    <div id="output">
+        <table id="result_table">
+            <thead>
+                <tr>
+                    <th>文件名</th>
+                    <th>Tokens</th>
+                    <th>Types</th>
+                    <th>TTR (%)</th>
+                    <th>STTR (%)</th>
+                    <th>备注</th>
+                </tr>
+            </thead>
+            <tbody id="result_body">
+                </tbody>
+        </table>
+    </div>
+</div>
+
+<script type="py">
+import asyncio
+from pyscript import display, window, document
+import re
+
+async def process_file(event):
+    files = event.target.files
+    window_size = int(document.getElementById("window_size").value)
+    exclude_punc = document.getElementById("exclude_punc").checked
+    
+    table_body = document.getElementById("result_body")
+    status_msg = document.getElementById("status_msg")
+    
+    for file in files:
+        status_msg.innerText = f"正在处理: {file.name}..."
+        
+        # 读取内容
+        text = await file.text()
+        
+        # 预处理：分词（假设已由空格分词）
+        raw_tokens = text.split()
+        
+        if exclude_punc:
+            # 简单的正则过滤，只保留包含字母或数字的词
+            tokens = [t for t in raw_tokens if re.search(r'\w', t)]
+        else:
+            tokens = raw_tokens
+
+        token_count = len(tokens)
+        type_count = len(set(tokens))
+        
+        # 1. 计算 TTR
+        ttr = (type_count / token_count * 100) if token_count > 0 else 0
+        
+        # 2. 计算 STTR
+        # 逻辑：判断文本长度是否达到基准的 1 倍以上
+        # 如果长度不足 window_size，则 STTR 不适用
+        sttr_val = "N/A"
+        note = ""
+        
+        if token_count >= window_size:
+            # 计算分块数量
+            num_chunks = token_count // window_size
+            total_ttr_sum = 0
+            
+            for i in range(num_chunks):
+                chunk = tokens[i*window_size : (i+1)*window_size]
+                chunk_types = len(set(chunk))
+                total_ttr_sum += (chunk_types / window_size * 100)
+            
+            sttr_val = f"{(total_ttr_sum / num_chunks):.2f}"
+            note = f"基于 {num_chunks} 个分块"
+        else:
+            sttr_val = "不适用"
+            note = f"字数不足 {window_size}"
+
+        # 创建表格行
+        tr = document.createElement("tr")
+        tr.innerHTML = f"""
+            <td>{file.name}</td>
+            <td>{token_count}</td>
+            <td>{type_count}</td>
+            <td>{ttr:.2f}%</td>
+            <td>{sttr_val}{'%' if sttr_val != '不适用' else ''}</td>
+            <td>{note}</td>
+        """
+        table_body.appendChild(tr)
+
+    status_msg.innerText = "处理完成！"
+
+# 绑定事件
+from pyodide.ffi import create_proxy
+file_input = document.getElementById("file_input")
+file_input.addEventListener("change", create_proxy(process_file))
+</script>
+
+</body>
+</html>
